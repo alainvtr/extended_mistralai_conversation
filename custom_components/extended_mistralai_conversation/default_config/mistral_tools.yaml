@@ -1,6 +1,6 @@
 tools:
   - name: execute_services
-    description: "Exécute un ou plusieurs services Home Assistant. Utilise cette fonction UNIQUEMENT si aucune autre fonction ne correspond à la demande."
+    description: "Exécute un ou plusieurs services Home Assistant. Utilise cette fonction UNIQUEMENT si aucune autre fonction ne correspond à la demande. Pour un script : domain=script, service=turn_on, entity_id=[script.xxx]. Jamais le nom du script comme service."
     parameters:
       type: object
       properties:
@@ -24,6 +24,8 @@ tools:
                     items:
                       type: string
                     description: "Liste des entités cibles"
+                required:
+                  - entity_id
             required:
               - domain
               - service
@@ -33,7 +35,7 @@ tools:
       name: execute_service
 
   - name: add_event
-    description: "Ajoute un événement ou rendez-vous ou rappel à mon agenda. Si plusieurs jours sont concernés, ne faire qu'un seul appel qui englobe tous les jours."
+    description: "Ajoute un événement ou rendez-vous ou rappel à mon agenda ou calendrier ou planning. Si plusieurs jours sont concernés, ne faire qu'un seul appel qui englobe tous les jours."
     parameters:
       type: object
       properties:
@@ -46,6 +48,9 @@ tools:
         end_time:
           type: string
           description: "L'heure de fin de l'événement au format ISO 8601. Si omis, ajouter 30 minutes à start_time."
+        localisation:
+          type: string
+          description: "Localisation de l'événement. Si je ne donne pas la localisation, ne pas l'inventer, ne pas me la demander."
       required:
         - title
         - start_time
@@ -55,6 +60,7 @@ tools:
         - action: calendar.create_event
           data:
             summary: "{{ title }}"
+            location: "{{ localisation }}"
             start_date_time: "{{ start_time }}"
             end_date_time: >-
               {% if end_time %}
@@ -63,7 +69,7 @@ tools:
                 {{ (as_datetime(start_time) + timedelta(minutes=30)).isoformat() }}
               {% endif %}
           target:
-            entity_id: calendar.xxx_yyy_gmail_com
+            entity_id: calendar.xxxxx_gmail_com
 
   - name: assist_timer
     description: "Démarre un rappel ou timer pour le four, la plaque, ou un usage générique. Si une date de fin est donnée, calcule la durée en heures/minutes/secondes par rapport à maintenant."
@@ -84,7 +90,7 @@ tools:
           description: "Sujet du rappel (ex: 'four', 'plaque')"
         satellite_id:
           type: string
-          description: "L'identifiant exact du satellite courant. Ne jamais l'inventer."
+          description: "Reprendre exactement la valeur 'ID du satellite courant' du contexte, sans la modifier, la traduire ou l'abréger. Ne jamais l'inventer."
         salle_cible:
           type: string
           description: "Salle où annoncer le timer (ex: 'Salon'). Laisser vide si non précisé."
@@ -111,6 +117,7 @@ tools:
               {% set target = salle_cible | default('') %}
               {% set candidats = area_entities(target) | select('match', 'assist_satellite\\.') | list %}
               {{ candidats[0] if candidats else satellite_id }}
+          response_variable: _function_result
 
   - name: add_one_note
     description: "Ajoute une note ou une tâche dans todo.assist au sujet d'une chose importante dont je dois me rappeler"
@@ -154,7 +161,7 @@ tools:
         response_variable: _function_result
 
   - name: get_weather
-    description: "Permet d'obtenir la météo prévue sur une ville que je te donne."
+    description: "Permet d'obtenir la météo sur plusieurs jours prévue sur une ville que je te donne."
     parameters:
       type: object
       properties:
@@ -165,7 +172,7 @@ tools:
         - city_id
     function:
       type: rest
-      resource_template: "https://api.tomorrow.io/v4/weather/forecast?location={{city_id}}&timesteps=1d&apikey=REMPLACER_PAR_VOTRE_CLE"
+      resource_template: "https://api.tomorrow.io/v4/weather/forecast?location={{city_id}}&timesteps=1d&apikey=votre_clef"
       value_template: '{{value_json}}'
 
   - name: get_attributes
@@ -257,7 +264,7 @@ tools:
                 end_date_time: "{{end_date_time}}"
               target:
                 entity_id:
-                - calendar.xxx_yyy_gmail_com
+                - calendar.xxxx_gmail_com
               response_variable: _function_result
           response_variable: planning
         - type: template
@@ -271,7 +278,7 @@ tools:
             {{ ns.cal_events }}
 
   - name: search_brave
-    description: "utilise cette fonction pour réaliser une recherche sur un sujet qui n'est pas lié à une demande sur le système domotique"
+    description: "utilise cette fonction pour réaliser une recherche ou répondre à une question sur un sujet qui n'est pas lié à une demande sur le système domotique"
     parameters:
       type: object
       properties:
@@ -285,7 +292,7 @@ tools:
       resource_template: "https://api.search.brave.com/res/v1/web/search?q={{ query }}&count=3"
       headers:
         Accept: "application/json"
-        X-Subscription-Token: "REMPLACER_PAR_VOTRE_CLE"
+        X-Subscription-Token: "votre_clef"
       value_template: >-
         {% if value_json.web and value_json.web.results %}
         {% for item in value_json.web.results %}
@@ -420,3 +427,186 @@ tools:
     function:
       type: native
       name: get_history
+
+  - name: display_calendar
+    description: "Affiche sur l'echo1 la semaine courante ou suivante de mon planning"
+    parameters:
+      type: object
+      properties:
+        semaine:
+          type: string
+          description: "Doit contenir 'courante' ou 'suivante' en fonction de ma demande. Information à extraire de ma demande. Si rien n'est précisé, mettre 'courante'"
+      required:
+        - semaine
+    function:
+      type: script
+      sequence:
+        - choose:
+            - conditions:
+                - condition: template
+                  value_template: "{{ semaine == 'suivante' }}"
+              sequence:
+                - action: view_assist.set_state
+                  target:
+                    entity_id: sensor.echo1
+                  data:
+                    calendar_offset: start_of_week+7
+                - action: view_assist.broadcast_event
+                  data:
+                    event_name: va_display_request
+                    event_data:
+                      path: /view-assist/calendar
+                      delay: 6
+                      revert_timeout: 10
+                - variables:
+                    _function_result: "Le planning prochain est affiché"
+          default:
+            - action: view_assist.set_state
+              target:
+                entity_id: sensor.echo1
+              data:
+                calendar_offset: start_of_week
+            - action: view_assist.broadcast_event
+              data:
+                event_name: va_display_request
+                event_data:
+                  path: /view-assist/calendar
+                  delay: 6
+                  revert_timeout: 10
+            - variables:
+                _function_result: "Le planning courant est affiché"
+
+  - name: lms_chercher_albums
+    description: >-
+      A employer quand l'utilisateur veut écouter la musique d'un artiste
+      sur la Squeezebox du salon. Retourne l'artiste trouvé (artist_id) et les
+      albums de la bibliothèque musicale locale (titre, année), triés par année.
+      Ne pas utiliser la recherche web.
+      Quand tu présentes les albums : annonce le nom de l'artiste trouvé, puis
+      les albums par titre SANS les années et sans JAMAIS lire d'identifiant (artist_id
+      est interne). S'il y a plus de 8 albums, donne le nombre total, lis seulement les 6 derniers, et propose à
+      l'utilisateur de citer un autre titre. Si correspondance_approximative vaut true, demande confirmation de l'artiste
+      avant de lister. Si trouve vaut false, dis-le simplement, sans chercher
+      ailleurs. Si l'utilisateur hésite entre deux albums de même titre,
+      mentionne l'année pour les distinguer.
+      Quand l'utilisateur choisit un album de la liste (par titre ou position),
+      appelle lms_jouer_album avec artist_id (recopié tel que retourné
+      ici) et le titre exact de l'album, sans relancer de recherche.
+    parameters:
+      type: object
+      properties:
+        artiste:
+          type: string
+          description: Nom de l'artiste, tel qu'écrit sur les pochettes (ex. Depeche Mode)
+      required:
+        - artiste
+    function:
+      type: script
+      sequence:
+        - action: script.lms_chercher_albums
+          data:
+            artiste: "{{ artiste }}"
+          response_variable: _function_result
+
+  - name: lms_jouer_album
+    description: >-
+      Lance la lecture d'un album sur la Squeezebox du salon, après que
+      l'utilisateur l'a choisi parmi les albums retournés par lms_chercher_albums.
+      artist_id est celui retourné par lms_chercher_albums, et album le titre
+      exact de l'album choisi dans cette liste (jamais un titre inventé).
+      Ne jamais lire d'identifiant à voix haute. Ne pas relancer de recherche.
+      Après lancement, annonce le titre retourné. Si lance vaut false, dis-le
+      et propose de choisir un autre album de la liste.
+    parameters:
+      type: object
+      properties:
+        artist_id:
+          type: string
+          description: Identifiant de l'artiste, tel que retourné par lms_chercher_albums
+        album:
+          type: string
+          description: Titre de l'album choisi, tel qu'il figure dans la liste
+        annee:
+          type: string
+          description: Année de l'album, seulement pour départager deux albums de même titre
+      required:
+        - artist_id
+        - album
+    function:
+      type: script
+      sequence:
+        - action: script.lms_jouer_album
+          data:
+            artist_id: "{{ artist_id }}"
+            album: "{{ album }}"
+            annee: "{{ annee | default('') }}"
+          response_variable: _function_result
+
+  - name: journal_ha_ajouter
+    description: >-
+      Consigne dans le journal de bord de Home Assistant une intervention technique
+      réalisée sur la domotique (ajout, modification, suppression, correction, mise à jour).
+      À utiliser quand je demande de noter dans le journal ou la main courante.
+      Ne pas utiliser pour un rendez-vous ni pour une tâche à faire.
+    parameters:
+      type: object
+      properties:
+        categorie:
+          type: string
+          description: "Nature de l'intervention"
+          # Doit rester identique a la liste du script journal_ha
+          enum:
+            - Ajout
+            - Modification
+            - Suppression
+            - Correction
+            - Mise à jour
+        titre:
+          type: string
+          description: "Résumé court de l'intervention, sans la catégorie"
+        details:
+          type: string
+          description: "Raison ou précisions que j'ai données. Ne rien inventer, laisser vide sinon."
+        date:
+          type: string
+          description: "Date et heure locales au format AAAA-MM-JJTHH:MM:SS, seulement si l'intervention n'a pas lieu maintenant."
+      required:
+        - categorie
+        - titre
+    function:
+      type: script
+      sequence:
+        - action: script.journal_ha
+          data:
+            categorie: "{{ categorie }}"
+            titre: "{{ titre }}"
+            details: "{{ details | default('') }}"
+            date: "{{ date | default('') }}"
+
+  - name: journal_ha_consulter
+    description: >-
+      Donne les interventions consignées dans le journal de bord de Home Assistant sur une période.
+      À utiliser pour savoir ce qui a été fait ou changé sur la domotique.
+      Ne pas utiliser pour mes rendez-vous.
+    parameters:
+      type: object
+      properties:
+        start_date_time:
+          type: string
+          description: "Début de la période, heure locale, format AAAA-MM-JJTHH:MM:SS"
+        end_date_time:
+          type: string
+          description: "Fin de la période, heure locale, format AAAA-MM-JJTHH:MM:SS"
+      required:
+        - start_date_time
+        - end_date_time
+    function:
+      type: script
+      sequence:
+        - action: calendar.get_events
+          target:
+            entity_id: calendar.journal_ha
+          data:
+            start_date_time: "{{ start_date_time }}"
+            end_date_time: "{{ end_date_time }}"
+          response_variable: _function_result
